@@ -876,6 +876,21 @@ function useSidebarLookups() {
   const projectGroupByScopeKey = new Map(
     projectGroups.map((project) => [project.projectKey, project] as const),
   );
+  const scopeEnvironments = [
+    ...new Map(
+      projectGroups.flatMap((group) =>
+        group.memberProjects.map(
+          (member) =>
+            [
+              member.environmentId,
+              environmentLabelById.get(member.environmentId) ??
+                member.environmentLabel ??
+                gt`This machine`,
+            ] as const,
+        ),
+      ),
+    ),
+  ].sort(([, a], [, b]) => a.localeCompare(b));
   const projectScopeItems: Array<{
     value: string;
     label: string;
@@ -888,11 +903,11 @@ function useSidebarLookups() {
       value: project.projectKey,
       label: project.displayName,
     })),
-    ...(environments.length > 1
-      ? environments.map((environment, index) => ({
-          value: environmentScopeKey(environment.environmentId),
-          label: environment.label,
-          environmentId: environment.environmentId,
+    ...(scopeEnvironments.length > 1
+      ? scopeEnvironments.map(([environmentId, label], index) => ({
+          value: environmentScopeKey(environmentId),
+          label,
+          environmentId,
           firstEnvironment: index === 0,
         }))
       : []),
@@ -907,6 +922,7 @@ function useSidebarLookups() {
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems,
+    scopeEnvironmentIds: scopeEnvironments.map(([environmentId]) => environmentId),
   };
 }
 
@@ -980,6 +996,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     projectDisplayNameByKey,
     projectGroupByScopeKey,
     projectScopeItems: lookupProjectScopeItems,
+    scopeEnvironmentIds,
   } = useSidebarLookups();
   const delegatedUnderParent = useDelegatedUnderParent();
   const router = useRouter();
@@ -1162,7 +1179,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
-  const chosenEnvironmentIds = [...environmentLabelById.keys()].filter((environmentId) =>
+  const chosenEnvironmentIds = scopeEnvironmentIds.filter((environmentId) =>
     persistedProjectScopeKeys.includes(environmentScopeKey(environmentId)),
   );
   const chosenScopeProjectRefs = (
