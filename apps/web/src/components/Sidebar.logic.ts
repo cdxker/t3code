@@ -1211,6 +1211,13 @@ export function pullRequestMatchesSearchQuery(
 
 export const ADD_PROJECT_SCOPE_ITEM_VALUE = "add-project";
 
+const ENVIRONMENT_SCOPE_KEY_PREFIX = "environment:";
+
+export const environmentScopeKey = (environmentId: string) =>
+  `${ENVIRONMENT_SCOPE_KEY_PREFIX}${environmentId}`;
+
+export const isEnvironmentScopeKey = (key: string) => key.startsWith(ENVIRONMENT_SCOPE_KEY_PREFIX);
+
 export function filterSidebarProjectScopeItems<TItem extends { readonly value: string }>(input: {
   items: readonly TItem[];
   query: string;
