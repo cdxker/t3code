@@ -77,6 +77,7 @@ import {
   SettingsIcon,
 } from "lucide-react";
 import {
+  Fragment,
   useEffect,
   useLayoutEffect,
   useReducer,
@@ -179,6 +180,7 @@ import type { SidebarThreadSummary } from "../types";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { cn } from "~/lib/utils";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
+import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectRowActions } from "./ProjectComboboxRow";
 import {
   buildDraftActionMenuItems,
@@ -196,6 +198,8 @@ import {
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
   ADD_PROJECT_SCOPE_ITEM_VALUE,
+  environmentScopeKey,
+  isEnvironmentScopeKey,
   filterSidebarProjectScopeItems,
   firstValidTimestampMs,
   isSidebarNestedLinkClick,
@@ -872,13 +876,26 @@ function useSidebarLookups() {
   const projectGroupByScopeKey = new Map(
     projectGroups.map((project) => [project.projectKey, project] as const),
   );
-  const projectScopeItems = [
+  const projectScopeItems: Array<{
+    value: string;
+    label: string;
+    environmentId?: EnvironmentId;
+    firstEnvironment?: boolean;
+  }> = [
     { value: ADD_PROJECT_SCOPE_ITEM_VALUE, label: gt`Add project` },
     { value: "all", label: gt`All projects` },
     ...pickableProjectGroups(projectGroups).map((project) => ({
       value: project.projectKey,
       label: project.displayName,
     })),
+    ...(environments.length > 1
+      ? environments.map((environment, index) => ({
+          value: environmentScopeKey(environment.environmentId),
+          label: environment.label,
+          environmentId: environment.environmentId,
+          firstEnvironment: index === 0,
+        }))
+      : []),
   ];
   return {
     projects,
@@ -1138,21 +1155,35 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   );
   const chosenProjectScopeKeys = resolveSidebarProjectScopeKeys({
     groups: projectGroups,
-    keys: persistedProjectScopeKeys,
+    keys: persistedProjectScopeKeys.filter((key) => !isEnvironmentScopeKey(key)),
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   }).filter((key) => !archivedProjectKeys.has(key));
   const chosenProjectGroups = scopeGroups.filter((project) =>
     chosenProjectScopeKeys.includes(project.projectKey),
   );
+  const chosenEnvironmentIds = [...environmentLabelById.keys()].filter((environmentId) =>
+    persistedProjectScopeKeys.includes(environmentScopeKey(environmentId)),
+  );
+  const chosenScopeProjectRefs = (
+    chosenProjectGroups.length > 0
+      ? chosenProjectGroups
+      : chosenEnvironmentIds.length > 0
+        ? projectGroups
+        : []
+  )
+    .flatMap((project) => project.memberProjectRefs)
+    .filter(
+      (projectRef) =>
+        chosenEnvironmentIds.length === 0 ||
+        chosenEnvironmentIds.includes(projectRef.environmentId),
+    );
   const chosenScopeProjectKeys =
-    chosenProjectGroups.length === 0
+    chosenProjectGroups.length === 0 && chosenEnvironmentIds.length === 0
       ? null
       : new Set(
-          chosenProjectGroups.flatMap((project) =>
-            project.memberProjectRefs.map(
-              (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
-            ),
+          chosenScopeProjectRefs.map(
+            (projectRef) => `${projectRef.environmentId}:${projectRef.projectId}`,
           ),
         );
   const threads = useQuietThreadShells();
@@ -1197,7 +1228,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         ? threads.find((candidate) => threadShellKey(candidate) === key)
         : undefined,
   });
-  const projectScopeKeys = revealWidensScope ? [] : chosenProjectScopeKeys;
+  const scopedEnvironmentIds = revealWidensScope ? [] : chosenEnvironmentIds;
+  const projectScopeKeys = revealWidensScope
+    ? []
+    : [...chosenProjectScopeKeys, ...chosenEnvironmentIds.map(environmentScopeKey)];
   const projectScopeKey = projectScopeKeys.length === 0 ? null : projectScopeKeys.join("\n");
   const toggleProjectScopeKey = (key: string) =>
     setProjectScopeKeys(
@@ -1243,12 +1277,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       projectScopeFilter.contains(item, query, (candidate) => candidate.label),
   });
   const scopedProjectGroups = revealWidensScope ? [] : chosenProjectGroups;
-  const scopedProjectRefs = scopedProjectGroups.flatMap((project) => project.memberProjectRefs);
+  const scopedProjectRefs = revealWidensScope ? [] : chosenScopeProjectRefs;
   const scopedProjectKeys = revealWidensScope ? null : chosenScopeProjectKeys;
   const threadSearch = useThreadSearch(
     connectedEnvironmentIds,
     threadSearchQuery,
-    scopedProjectGroups.length === 0
+    scopedProjectKeys === null
       ? {}
       : { projectIds: scopedProjectRefs.map((projectRef) => projectRef.projectId) },
   );
@@ -3284,6 +3318,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           className="size-4"
                         />
                       </span>
+                    ) : scopedEnvironmentIds[0] ? (
+                      <EnvironmentMachineIcon
+                        kind={environmentMachineById.get(scopedEnvironmentIds[0]) ?? "server"}
+                        className="size-4"
+                      />
                     ) : (
                       <FolderIcon className="size-4" />
                     )}
@@ -3323,9 +3362,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         if (event.ctrlKey || event.altKey || event.metaKey) return;
                         if (event.shiftKey && event.key === "Enter") {
-                          if (!project) return;
+                          if (!scopeKey || (!project && !isEnvironmentScopeKey(scopeKey))) return;
                           event.preventDefault();
-                          toggleProjectScopeKey(project.projectKey);
+                          toggleProjectScopeKey(scopeKey);
                           return;
                         }
                         if (
@@ -3359,10 +3398,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           );
                         }
                         const project = projectGroupByScopeKey.get(item.value) ?? null;
-                        const isSelected = project
-                          ? projectScopeKeys.includes(item.value)
-                          : projectScopeKeys.length === 0;
-                        return (
+                        const isSelected =
+                          item.value === "all"
+                            ? projectScopeKeys.length === 0
+                            : projectScopeKeys.includes(item.value);
+                        const row = (
                           <ComboboxItem
                             key={item.value}
                             hideIndicator
@@ -3382,6 +3422,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                     project.memberProjects,
                                     project,
                                   )}
+                                  className="size-4 shrink-0"
+                                />
+                              ) : item.environmentId ? (
+                                <EnvironmentMachineIcon
+                                  kind={environmentMachineById.get(item.environmentId) ?? "server"}
                                   className="size-4 shrink-0"
                                 />
                               ) : (
@@ -3432,6 +3477,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               <span className="ml-auto size-7 shrink-0 sm:size-6" />
                             )}
                           </ComboboxItem>
+                        );
+                        return item.firstEnvironment ? (
+                          <Fragment key={item.value}>
+                            <div role="separator" className="mx-2 my-1 h-px bg-border" />
+                            {row}
+                          </Fragment>
+                        ) : (
+                          row
                         );
                       }}
                     </ComboboxList>
